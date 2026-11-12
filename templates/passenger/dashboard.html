@@ -1,0 +1,786 @@
+{% extends 'base.html' %}
+
+{% block content %}
+{# ---------- Shared route naming (same as admin / operator / driver) ---------- #}
+{% macro rlabel(s) %}{% set n = (s or '')|string|lower %}{% if 'chris' in n %}Chris Han ⇄ Cape Town{% elif 'bell' in n %}Bellville ⇄ Cape Town{% elif 'flat' in n %}Cape Flats ⇄ Cape Town{% else %}{{ s or '' }}{% endif %}{% endmacro %}
+
+{# ---------- Corridors + FARES. Fares come from the admin's route pricing (`routes`), defaults = admin defaults ---------- #}
+{% set base_corridors = [
+  {'rk':'chris_han_ct',  'match':'chris', 'name':'Chris Han',  'dur':55, 'morning':7, 'afternoon':12, 'color':'#27ae60', 'state':'Moving'},
+  {'rk':'bellville_ct',  'match':'bell',  'name':'Bellville',  'dur':30, 'morning':8, 'afternoon':13, 'color':'#c0392b', 'state':'Stopped'},
+  {'rk':'cape_flats_ct', 'match':'flat',  'name':'Cape Flats', 'dur':40, 'morning':5, 'afternoon':10, 'color':'#f39c12', 'state':'Waiting'}
+] %}
+{% set pm = {} %}
+{% for r in (routes or []) %}{% set _ = pm.update({r.key: r}) %}{% endfor %}
+{% set cor = [] %}
+{% for c in base_corridors %}
+  {% set p = pm.get(c.rk) %}
+  {% set ln = namespace(v=none) %}
+  {% for l in (lines or []) %}{% if ln.v is none and c.match in ((l.line_name or l.name or '')|string|lower) %}{% set ln.v = l %}{% endif %}{% endfor %}
+  {% if ln.v is none and (lines or [])|list|length > loop.index0 %}{% set ln.v = (lines|list)[loop.index0] %}{% endif %}
+  {% set sv = namespace(v=none) %}
+  {% if ln.v %}{% for t in (trains or []) %}{% if sv.v is none and t.line_id == ln.v.line_id %}{% set sv.v = t %}{% endif %}{% endfor %}{% endif %}
+  {% set _ = cor.append({
+      'idx': loop.index0, 'rk': c.rk, 'name': c.name, 'dur': c.dur, 'color': c.color, 'state': c.state,
+      'sid': (sv.v.service_id if sv.v else none),
+      'morning': ((p.morning_price if p else c.morning)|float),
+      'afternoon': ((p.afternoon_price if p else c.afternoon)|float)
+  }) %}
+{% endfor %}
+
+<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
+<style>
+  .pd{--ink:#16231f;--paper:#eef6f2;--rule:#b9cdc4;--muted:#5d716a;--amber:#f2b705;--go:#1e8a4c;--stop:#c0392b;--wait:#b7791f;
+      max-width:960px;margin:0 auto;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .pd *{box-sizing:border-box}
+  .pd h2{font-size:22px;margin:0}
+  .pd h3{font-size:16px;margin:0}
+  .pd .num{font-family:"Bahnschrift","Roboto Condensed","Arial Narrow",system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  .pd-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .pd-head-l{display:flex;align-items:center;gap:12px}
+  .pd-head p{margin:2px 0 0;color:var(--muted);font-size:13px}
+  .pd-clock{font-size:26px;font-weight:700}
+  .pd-cart{position:relative;width:46px;height:46px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+  .pd-cart:hover{background:#27403a}
+  .pd-cart svg{width:24px;height:24px}
+  .pd-cart-count{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--amber);color:var(--ink);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+  .pd button:focus-visible,.pd-field input:focus-visible,.pd-field select:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+  .pd-sec{background:#fff;border:1px solid var(--rule);border-radius:6px;margin-bottom:18px;overflow:hidden}
+  .pd-sec-h{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;background:var(--ink);color:#fff}
+  .pd-sec-h small{color:#b8cbc3;font-size:12px}
+  .pd-sec-h.amber{background:var(--amber);color:var(--ink)}
+  .pd-sec-h.amber small{color:#4a3b00}
+  .pd-sec-h.amber small b{color:var(--ink)}
+  .live-badge,.pd .live-badge{display:none!important;animation:none!important}
+  #liveMap{height:380px}
+  .pd-legend{display:flex;flex-wrap:wrap;gap:14px;padding:10px 14px;font-size:13px;border-top:1px solid var(--rule)}
+  .pd-legend i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  .pd-pin{background:#0a3d62;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:5px 8px;border-radius:12px;white-space:nowrap;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);transform:translate(-50%,-50%);display:inline-block}
+  .pd-pin.me{background:#2980b9}
+  .pd-summary{display:flex;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+  .pd-summary div{flex:1;padding:10px 14px;border-right:1px solid var(--rule)}
+  .pd-summary div:last-child{border-right:0}
+  .pd-summary b{display:block;font-size:22px}
+  .pd-summary span{font-size:12px;color:var(--muted)}
+  .pd-scroll{overflow-x:auto}
+  .pd table{width:100%;border-collapse:collapse;font-size:14px}
+  .pd th{background:var(--paper);text-align:left;padding:8px 12px;font-size:12px;font-weight:600;color:var(--muted);border-bottom:2px solid var(--ink);white-space:nowrap}
+  .pd td{padding:9px 12px;border-bottom:1px solid #e3ece8;vertical-align:middle}
+  .pd tbody tr:nth-child(even){background:#f8fbf9}
+  .pd .trainno{font-weight:700;font-size:16px}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+  .pill i{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
+  .pill.go{background:#e1f4e8;color:var(--go)}
+  .pill.stop{background:#fbe5e2;color:var(--stop)}
+  .pill.wait{background:#fdf0d5;color:var(--wait)}
+  .delay{font-weight:700}.delay.late{color:var(--stop)}.delay.ok{color:var(--go)}
+  .reason{display:block;font-size:12px;color:var(--wait);margin-top:3px}
+  .gps{font-size:12px;color:var(--muted)}
+  .pd-routes{display:flex;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--rule);background:var(--paper);justify-content:space-between;gap:12px}
+  .chip{border:1px solid var(--ink);background:#fff;color:var(--ink);padding:6px 12px;border-radius:4px;font-size:13px;cursor:pointer;line-height:1.2}
+  .chip[aria-pressed="true"]{background:var(--ink);color:#fff}
+  .chip .dd{display:block;font-size:11px;opacity:.75;font-weight:400}
+  .chip.is-today{box-shadow:inset 0 -3px 0 var(--amber)}
+  .pd-chipset{display:flex;gap:6px;flex-wrap:wrap}
+  .chip.alt{border-color:var(--muted)}
+  .pd-pair{display:grid;grid-template-columns:1fr 1fr;border-top:6px solid var(--paper)}
+  .pd-dir{min-width:0}
+  .pd-dir+.pd-dir{border-left:1px solid var(--rule)}
+  .pd-pair.hide{display:none}
+  tr.is-peak td:first-child{box-shadow:inset 3px 0 0 var(--ink)}
+  @media (max-width:820px){.pd-pair{grid-template-columns:1fr}.pd-dir+.pd-dir{border-left:0;border-top:6px solid var(--paper)}}
+  .pd-route-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:2px solid var(--ink);font-weight:700}
+  .pd-route-title span{font-weight:400;color:var(--muted);font-size:13px}
+  .pd-route-title .dtitle{font-weight:700;color:var(--ink)}
+  .tag-today,.tag-next{font-size:11px;background:var(--amber);color:var(--ink);padding:1px 7px;border-radius:3px;margin-left:6px;font-weight:700;font-style:normal}
+  tr.past td{color:#9aaba5}
+  tr.past .trainno{font-weight:500}
+  tr.next td{background:#fff6d6}
+  tr.next td:first-child{box-shadow:inset 4px 0 0 var(--amber)}
+  .pd-buy{border:0;background:var(--ink);color:#fff;padding:7px 12px;border-radius:4px;font-size:12px;cursor:pointer;white-space:nowrap}
+  .pd-buy:hover{background:#27403a}
+  .pd-note{padding:10px 14px;font-size:12px;color:var(--muted);border-top:1px solid var(--rule)}
+  .pd-empty{padding:22px 14px;color:var(--muted);font-size:14px}
+
+  .pd-modal{position:fixed;inset:0;z-index:1050;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(22,35,31,.6)}
+  .pd-modal[hidden]{display:none}
+  .pd-card{background:#fff;width:100%;max-width:520px;max-height:100%;display:flex;flex-direction:column;border-radius:8px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+  .pd-card-h{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--ink);color:#fff}
+  .pd-x{border:0;background:transparent;color:inherit;font-size:26px;line-height:1;cursor:pointer;padding:0 4px}
+  .pd-steps{display:flex;margin:0;padding:0;list-style:none;background:var(--paper);border-bottom:1px solid var(--rule)}
+  .pd-steps li{flex:1;text-align:center;padding:9px 4px;font-size:12px;color:var(--muted);border-bottom:3px solid transparent}
+  .pd-steps li.on{color:var(--ink);font-weight:700;border-bottom-color:var(--amber)}
+  .pd-steps li.done{color:var(--go)}
+  .pd-body{padding:16px;overflow-y:auto}
+  .pd-body h4{margin:0 0 4px;font-size:16px}
+  .pd-body .hint{margin:0 0 14px;font-size:13px;color:var(--muted)}
+  .pd-field{display:block;margin-bottom:12px}
+  .pd-field>span{display:block;font-size:13px;font-weight:600;margin-bottom:4px}
+  .pd-field input,.pd-field select{width:100%;padding:10px 11px;font-size:15px;border:1px solid var(--muted);border-radius:4px;background:#fff;color:var(--ink)}
+  .pd-field.bad input,.pd-field.bad select{border-color:var(--stop)}
+  .pd-field .err{display:none;color:var(--stop);font-size:12px;margin-top:3px}
+  .pd-field.bad .err{display:block}
+  .pd-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .pd-qty{display:flex;align-items:stretch}
+  .pd-qty button{width:44px;border:1px solid var(--muted);background:var(--paper);font-size:20px;cursor:pointer}
+  .pd-qty button:first-child{border-radius:4px 0 0 4px}
+  .pd-qty button:last-child{border-radius:0 4px 4px 0}
+  .pd-qty input{text-align:center;border-radius:0;border-left:0;border-right:0}
+  .pd-sum{border:1px solid var(--rule);border-radius:6px;margin:0 0 12px;font-size:14px}
+  .pd-sum div{display:flex;justify-content:space-between;gap:12px;padding:8px 12px;border-bottom:1px solid #e3ece8}
+  .pd-sum div:last-child{border-bottom:0}
+  .pd-sum dt{color:var(--muted)}
+  .pd-sum dd{margin:0;font-weight:600;text-align:right}
+  .pd-safe{font-size:12px;color:var(--muted);margin-top:10px}
+  .pd-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--rule);background:var(--paper)}
+  .pd-total{font-size:12px;color:var(--muted)}
+  .pd-total b{display:block;font-size:22px;color:var(--ink)}
+  .pd-actions{display:flex;gap:8px}
+  .pd-btn{border:1px solid var(--ink);background:#fff;color:var(--ink);padding:10px 16px;border-radius:4px;font-size:14px;font-weight:600;cursor:pointer}
+  .pd-btn.primary{background:var(--ink);color:#fff}
+  .pd-btn.primary:hover{background:#27403a}
+  .pd-btn[hidden]{display:none}
+
+  .pd-scrim{position:fixed;inset:0;z-index:1040;background:rgba(22,35,31,.5)}
+  .pd-scrim[hidden]{display:none}
+  .pd-drawer{position:fixed;top:0;bottom:0;left:0;z-index:1045;width:min(440px,100%);background:var(--paper);display:flex;flex-direction:column;transform:translateX(-100%);transition:transform .22s ease;visibility:hidden;box-shadow:6px 0 30px rgba(0,0,0,.3)}
+  .pd-drawer.open{transform:none;visibility:visible}
+  @media (prefers-reduced-motion:reduce){.pd-drawer{transition:none}}
+  .pd-drawer-h{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:var(--ink);color:#fff}
+  .pd-drawer-b{padding:14px;overflow-y:auto;flex:1}
+  .pd-ticket{border:1px solid var(--rule);border-radius:6px;overflow:hidden;background:#fff;margin-bottom:14px}
+  .pd-ticket .top{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--ink);color:#fff;padding:8px 12px;font-size:13px}
+  .pd-ticket .st{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#e1f4e8;color:var(--go)}
+  .pd-ticket .st.exp{background:#fbe5e2;color:var(--stop)}
+  .pd-ticket dl{margin:0;padding:6px 12px}
+  .pd-ticket dl div{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed var(--rule);font-size:13px}
+  .pd-ticket dt{color:var(--muted)}
+  .pd-ticket dd{margin:0;font-weight:600;text-align:right}
+  .pd-ticket .bar{padding:12px;border-top:1px dashed var(--rule);text-align:center}
+  .pd-ticket .bar svg{width:100%;height:56px;display:block}
+  .pd-ticket .bar code{display:block;margin-top:4px;font-size:13px;letter-spacing:.12em}
+  .pd-ticket .acts{padding:10px 12px;border-top:1px solid var(--rule);background:var(--paper)}
+  .pd-ticket .acts .pd-btn{padding:7px 14px;font-size:13px}
+  .pd-btn.danger{border-color:var(--stop);color:var(--stop)}
+  .pd-btn.danger:hover{background:var(--stop);color:#fff}
+  .pd-ticket.is-expired{opacity:.9}
+  .pd-ticket.is-expired .top{background:#6b4a46}
+  .pd-ticket .route dd{color:var(--ink)}
+  .pd-purge{margin:0 0 14px}
+  .pd-purge .pd-btn{width:100%}
+  @media (max-width:560px){.pd td,.pd th{padding:8px 8px}.pd-summary b{font-size:18px}.pd-clock{font-size:22px}.pd-row{grid-template-columns:1fr}}
+</style>
+
+<div class="pd mobile-optimized">
+
+  <div class="pd-head">
+    <div class="pd-head-l">
+      <button type="button" class="pd-cart" id="cartBtn" aria-label="Open my tickets and purchase history" aria-controls="cartDrawer" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/></svg>
+        <span class="pd-cart-count num" id="cartCount">{{ my_tickets|length if my_tickets else 0 }}</span>
+      </button>
+      <div>
+        <h2>Passenger information</h2>
+        <p>{{ today }} &middot; {{ cor|length }} routes</p>
+      </div>
+    </div>
+    <div class="pd-clock num" id="pdClock" aria-label="Current time">--:--</div>
+  </div>
+
+  {# ============ 1. LIVE TRAINS ============ #}
+  {% set ns = namespace(moving=0, stopped=0, waiting=0) %}
+  {% for svc in (trains or []) %}
+    {% set ms = (svc.motion_state or '')|lower %}
+    {% if 'mov' in ms %}{% set ns.moving = ns.moving + 1 %}
+    {% elif 'stop' in ms %}{% set ns.stopped = ns.stopped + 1 %}
+    {% else %}{% set ns.waiting = ns.waiting + 1 %}{% endif %}
+  {% endfor %}
+
+  <section class="pd-sec" aria-labelledby="live-h">
+    <div class="pd-sec-h"><h3 id="live-h">Live trains</h3><small>Updates automatically</small></div>
+    <div id="liveMap" role="img" aria-label="Map of the Chris Han, Bellville and Cape Flats routes to Cape Town"></div>
+    <div class="pd-legend">
+      <span><i style="background:#27ae60"></i>Moving: Chris Han to Cape Town</span>
+      <span><i style="background:#c0392b"></i>Stopped: Bellville to Cape Town</span>
+      <span><i style="background:#f39c12"></i>Waiting: Cape Flats to Cape Town</span>
+      <span><i style="background:#2980b9"></i>Your location</span>
+    </div>
+    <div class="pd-summary">
+      <div><b class="num">{{ (trains or [])|length }}</b><span>On the network</span></div>
+      <div><b class="num" style="color:var(--go)">{{ ns.moving }}</b><span>Moving</span></div>
+      <div><b class="num" style="color:var(--stop)">{{ ns.stopped }}</b><span>Stopped</span></div>
+      <div><b class="num" style="color:var(--wait)">{{ ns.waiting }}</b><span>Waiting</span></div>
+    </div>
+    <div class="pd-scroll">
+      <table>
+        <thead><tr><th>Train</th><th>Route</th><th>Status</th><th>Delay</th><th>Speed</th><th>Signal</th><th>GPS</th></tr></thead>
+        <tbody id="live-trains-body">
+          {% for svc in (trains or []) %}
+            {% set ms = (svc.motion_state or '')|lower %}
+            {% set q = namespace(v=(svc.line_name or '')) %}
+            {% for l in (lines or []) %}{% if l.line_id == svc.line_id %}{% set q.v = (l.line_name or l.name or '') %}{% endif %}{% endfor %}
+            <tr data-service="{{ svc.service_id }}">
+              <td><span class="trainno num">{{ svc.service_number }}</span></td>
+              <td>{{ rlabel(q.v) }}</td>
+              <td>
+                {% if 'mov' in ms %}<span class="pill go"><i></i>Moving</span>
+                {% elif 'stop' in ms %}<span class="pill stop"><i></i>Stopped</span>
+                {% else %}<span class="pill wait"><i></i>Waiting</span>{% endif %}
+                {% if svc.waiting_reason %}<span class="reason">{{ svc.waiting_reason }}</span>{% endif %}
+              </td>
+              <td>{% if svc.delay_minutes and svc.delay_minutes > 0 %}<span class="delay late num">+{{ svc.delay_minutes }} min</span>{% else %}<span class="delay ok">On time</span>{% endif %}</td>
+              <td class="num">{{ (svc.speed|round|int ~ ' km/h') if svc.speed is defined and svc.speed is not none else '—' }}</td>
+              <td>{{ 'Closed' if svc.signal_status=='red' else 'Open' }}</td>
+              <td class="gps num">{% if svc.latitude is defined and svc.latitude is not none %}{{ '%.4f'|format(svc.latitude) }}, {{ '%.4f'|format(svc.longitude) }}{% else %}—{% endif %}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="7" class="pd-empty">No trains are currently reporting. Check back shortly.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {# ============ 2. WEEKLY TIMETABLE: a train every 30 or 60 minutes, 05:00 - 19:00 ============ #}
+  {% set week = [
+    {'key':'mon','label':'Monday',   'gaps':[30,30,60]},
+    {'key':'tue','label':'Tuesday',  'gaps':[60,30]},
+    {'key':'wed','label':'Wednesday','gaps':[30,60,30,30]},
+    {'key':'thu','label':'Thursday', 'gaps':[60,30,30]},
+    {'key':'fri','label':'Friday',   'gaps':[30,30,60,30]},
+    {'key':'sat','label':'Saturday', 'gaps':[60,60,30]}
+  ] %}
+
+  <section class="pd-sec" aria-labelledby="tt-h">
+    <div class="pd-sec-h amber">
+      <h3 id="tt-h">Weekly timetable</h3>
+      <small id="ttToday">Mon to Sat &middot; first train 05:00 &middot; last train 19:00</small>
+    </div>
+
+    <div class="pd-routes">
+      <div class="pd-chipset" role="group" aria-label="Choose a day">
+        {% for d in week %}<button type="button" class="chip" data-day="{{ d.key }}" aria-pressed="false">{{ d.label[:3] }}<span class="dd num"></span></button>{% endfor %}
+      </div>
+      <div class="pd-chipset" role="group" aria-label="Choose a line">
+        <button type="button" class="chip alt" data-route="all" aria-pressed="true">All lines</button>
+        {% for c in cor %}<button type="button" class="chip alt" data-route="{{ c.idx }}" aria-pressed="false">{{ c.name }}</button>{% endfor %}
+      </div>
+    </div>
+
+    {% for d in week %}
+      {% for c in cor %}
+        {% set ci = c.idx %}
+        <div class="pd-pair" data-day-panel="{{ d.key }}" data-route-panel="{{ ci }}">
+          {% for dir in ['out','back'] %}
+            {% set from_n = c.name if dir == 'out' else 'Cape Town' %}
+            {% set to_n   = 'Cape Town' if dir == 'out' else c.name %}
+            {% set k = namespace(n=0, t=300 + ci * 10 + (0 if dir == 'out' else 15), i=0) %}
+            <div class="pd-dir">
+              <div class="pd-route-title">
+                <div>{{ from_n }} to {{ to_n }}</div>
+                <span><b class="dtitle" data-day="{{ d.key }}">{{ d.label }}</b></span>
+              </div>
+              <div class="pd-scroll">
+                <table>
+                  <thead><tr><th>Train</th><th>Departs</th><th>Arrives</th><th>Fare</th><th></th></tr></thead>
+                  <tbody>
+                    {% for step in range(30) %}
+                      {% if k.t <= 1140 %}
+                        {% set h = k.t // 60 %}
+                        {% set dep = '%02d:%02d'|format(h, k.t % 60) %}
+                        {% set arr = k.t + c.dur %}
+                        {% set price = c.morning if k.t < 720 else c.afternoon %}
+                        {% set k.n = k.n + 1 %}
+                        {% set trainno = 9000 + ci * 200 + k.n * 2 + (0 if dir == 'out' else 1) %}
+                        <tr data-dep="{{ dep }}"{% if (6 <= h < 9) or (16 <= h < 18) %} class="is-peak"{% endif %}>
+                          <td><span class="trainno num">{{ trainno }}</span></td>
+                          <td class="num"><b>{{ dep }}</b></td>
+                          <td class="num">{{ '%02d:%02d'|format((arr // 60) % 24, arr % 60) }}</td>
+                          <td class="num"><b>R{{ '%g'|format(price) }}</b></td>
+                          <td><button type="button" class="pd-buy js-buy" data-route="{{ ci }}" data-day="{{ d.key }}" data-dir="{{ from_n }} to {{ to_n }}" data-train="{{ trainno }}" data-dep="{{ dep }}">Buy</button></td>
+                        </tr>
+                        {% set k.t = k.t + d.gaps[k.i % (d.gaps|length)] %}
+                        {% set k.i = k.i + 1 %}
+                      {% endif %}
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              <div class="pd-note">{{ k.n }} trains &middot; one every 30 or 60 minutes &middot; morning fare R{{ '%g'|format(c.morning) }} (before 12:00) &middot; afternoon fare R{{ '%g'|format(c.afternoon) }} (12:00 onwards) &middot; same fare each way &middot; peak trains marked with a bar</div>
+            </div>
+          {% endfor %}
+        </div>
+      {% endfor %}
+    {% endfor %}
+  </section>
+</div>
+
+{# ============ BUY WIZARD ============ #}
+<div class="pd pd-modal" id="buyModal" hidden role="dialog" aria-modal="true" aria-labelledby="buyTitle" style="max-width:none;margin:0">
+  <div class="pd-card">
+    <div class="pd-card-h"><h3 id="buyTitle">Buy ticket</h3><button type="button" class="pd-x" data-close aria-label="Close">&times;</button></div>
+    <ol class="pd-steps" id="buySteps"><li>Passenger</li><li>Trip</li><li>Payment</li><li>Review</li></ol>
+
+    <form id="buyForm" method="POST" action="{{ url_for('passenger_buy_ticket') }}" novalidate style="display:contents">
+      {# If you use Flask-WTF CSRF, add: <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"> #}
+      <input type="hidden" name="service_id" id="h_sid">
+      <input type="hidden" name="route_index" id="h_route">
+      <input type="hidden" name="route_key" id="h_rkey">
+      <input type="hidden" name="route_name" id="h_rname">
+      <input type="hidden" name="direction" id="h_dir">
+      <input type="hidden" name="train_number" id="h_train">
+      <input type="hidden" name="departure_time" id="h_dep">
+      <input type="hidden" name="travel_date" id="h_date">
+      <input type="hidden" name="unit_price" id="h_price">
+      <input type="hidden" name="ticket_type" value="single">
+      <input type="hidden" name="card_last4" id="h_last4">
+
+      <div class="pd-body">
+        <div data-step="1">
+          <h4>Passenger details</h4>
+          <p class="hint">We use these to verify the ticket holder. The name appears on the ticket.</p>
+          <label class="pd-field"><span>Full name (as on your ID)</span><input name="passenger_name" id="f_name" autocomplete="name" value="{{ passenger_name or '' }}"><small class="err"></small></label>
+          <label class="pd-field"><span>ID or passport number</span><input name="id_number" id="f_id" autocomplete="off"><small class="err"></small></label>
+          <div class="pd-row">
+            <label class="pd-field"><span>Mobile number</span><input name="phone" id="f_phone" type="tel" autocomplete="tel" placeholder="082 123 4567"><small class="err"></small></label>
+            <label class="pd-field"><span>Email</span><input name="email" id="f_email" type="email" autocomplete="email"><small class="err"></small></label>
+          </div>
+        </div>
+
+        <div data-step="2" hidden>
+          <h4>Your trip</h4>
+          <p class="hint">The fare is set by the departure time: morning trains before 12:00, afternoon trains from 12:00. It is the same in both directions.</p>
+          <div class="pd-field" id="f_when"><dl class="pd-sum" id="tripSum"></dl><small class="err"></small></div>
+          <div class="pd-field"><span>Number of tickets</span>
+            <div class="pd-qty">
+              <button type="button" id="qMinus" aria-label="Fewer tickets">&minus;</button>
+              <input name="quantity" id="f_qty" type="number" min="1" max="10" value="1" inputmode="numeric">
+              <button type="button" id="qPlus" aria-label="More tickets">+</button>
+            </div><small class="err"></small></div>
+        </div>
+
+        <div data-step="3" hidden>
+          <h4>Payment</h4>
+          <p class="hint">Demo card validation only. No payment is processed. Amount due: <b id="payDue" class="num"></b></p>
+          <label class="pd-field"><span>Name on card</span><input id="f_cname" autocomplete="cc-name"><small class="err"></small></label>
+          <label class="pd-field"><span>Card number</span><input id="f_card" inputmode="numeric" autocomplete="cc-number" placeholder="1234 5678 9012 3456" maxlength="23"><small class="err"></small></label>
+          <div class="pd-row">
+            <label class="pd-field"><span>Expiry (MM/YY)</span><input id="f_exp" inputmode="numeric" autocomplete="cc-exp" placeholder="MM/YY" maxlength="5"><small class="err"></small></label>
+            <label class="pd-field"><span>CVV</span><input id="f_cvv" inputmode="numeric" autocomplete="cc-csc" maxlength="4" type="password"><small class="err"></small></label>
+          </div>
+          <p class="pd-safe">Card details are checked in your browser only and are not submitted. Connect a PCI-compliant payment provider before accepting real payments.</p>
+        </div>
+
+        <div data-step="4" hidden>
+          <h4>Review and pay</h4>
+          <p class="hint">Check everything before you pay.</p>
+          <dl class="pd-sum" id="reviewList"></dl>
+        </div>
+      </div>
+
+      <div class="pd-foot">
+        <div class="pd-total">Total<b class="num" id="totalNow">R0.00</b></div>
+        <div class="pd-actions">
+          <button type="button" class="pd-btn" id="btnBack" hidden>Back</button>
+          <button type="button" class="pd-btn primary" id="btnNext">Continue</button>
+          <button type="submit" class="pd-btn primary" id="btnPay" hidden>Pay now</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+{# ============ EDIT TICKET ============ #}
+<div class="pd pd-modal" id="editModal" hidden role="dialog" aria-modal="true" aria-labelledby="editTitle" style="max-width:none;margin:0">
+  <div class="pd-card">
+    <div class="pd-card-h"><h3 id="editTitle">Update ticket</h3><button type="button" class="pd-x" data-close aria-label="Close">&times;</button></div>
+    <form id="editForm" method="POST" action="#" novalidate style="display:contents">
+      {# If you use Flask-WTF CSRF, add: <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"> #}
+      <div class="pd-body">
+        <p class="hint" id="editInfo"></p>
+        <label class="pd-field"><span>Full name (as on your ID)</span><input name="passenger_name" id="e_name" autocomplete="name"><small class="err"></small></label>
+        <div class="pd-row">
+          <label class="pd-field"><span>Mobile number</span><input name="phone" id="e_phone" type="tel"><small class="err"></small></label>
+          <label class="pd-field"><span>Email</span><input name="email" id="e_email" type="email"><small class="err"></small></label>
+        </div>
+        <label class="pd-field"><span>Travel date (Monday to Saturday)</span><input name="travel_date" id="e_date" type="date"><small class="err"></small></label>
+        <p class="pd-safe">Your departure time and fare stay the same.</p>
+      </div>
+      <div class="pd-foot"><span></span>
+        <div class="pd-actions"><button type="button" class="pd-btn" data-close>Cancel</button><button type="submit" class="pd-btn primary">Save changes</button></div>
+      </div>
+    </form>
+  </div>
+</div>
+
+{# ============ CART DRAWER: bought tickets ============ #}
+<div class="pd-scrim" id="cartScrim" hidden></div>
+<aside class="pd pd-drawer" id="cartDrawer" aria-label="My tickets" aria-hidden="true" style="max-width:none;margin:0">
+  <div class="pd-drawer-h">
+    <h3>My tickets <span class="num" style="opacity:.7">({{ my_tickets|length if my_tickets else 0 }})</span></h3>
+    <button type="button" class="pd-x" data-cart-close aria-label="Close">&times;</button>
+  </div>
+  <div class="pd-drawer-b">
+    {# If you use Flask-WTF CSRF, add <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"> to each delete form #}
+    <form id="purgeForm" class="pd-purge" method="POST" action="/passenger/tickets/delete-expired" hidden>
+      <button type="submit" class="pd-btn danger">Delete all expired tickets</button>
+    </form>
+    {% if my_tickets %}
+      {% for t in (my_tickets|list|reverse|list) %}
+        {% set code = t.ticket_number or t.unique_code or t.qr_code or ('TKT-' ~ (t.ticket_id or t.id or loop.index)) %}
+        {% set tid = t.ticket_id or t.id or '' %}
+        {% set rn = rlabel(t.route_name or t.route or t.line_name or '') %}
+        <article class="pd-ticket">
+          <div class="top"><span>{{ (t.ticket_type or 'Single')|string|title }} ticket</span><span class="st" data-expiry="{{ t.expiry_date or t.travel_date or '' }}">Active</span></div>
+          <dl>
+            <div><dt>Passenger</dt><dd>{{ t.passenger_name or passenger_name or 'Passenger' }}</dd></div>
+            <div class="route"><dt>Route taken</dt><dd>{{ rn if rn|trim else (t.direction or '—') }}</dd></div>
+            {% if t.direction %}<div><dt>Direction</dt><dd>{{ t.direction }}</dd></div>{% endif %}
+            {% if t.departure_time %}<div><dt>Departs</dt><dd class="num">{{ t.departure_time }}</dd></div>{% endif %}
+            <div><dt>Date</dt><dd class="num">{{ t.travel_date or t.purchased_at or t.created_at or '—' }}</dd></div>
+            {% if t.quantity %}<div><dt>Tickets</dt><dd class="num">{{ t.quantity }}</dd></div>{% endif %}
+            {% if t.price or t.amount %}<div><dt>Paid</dt><dd class="num">R{{ '%.2f'|format((t.amount or t.price)|float) }}</dd></div>{% endif %}
+            <div><dt>Unique number</dt><dd class="num">{{ code }}</dd></div>
+          </dl>
+          <div class="bar"><div class="js-barcode" data-code="{{ code }}"></div></div>
+          {% if tid %}
+          <div class="acts">
+            <button type="button" class="pd-btn js-edit" data-id="{{ tid }}" data-name="{{ t.passenger_name or passenger_name or '' }}" data-phone="{{ t.phone or '' }}" data-email="{{ t.email or '' }}" data-date="{{ (t.travel_date|string)[:10] if t.travel_date else '' }}" data-dep="{{ t.departure_time or '' }}" data-route="{{ rn|trim }}">Edit ticket</button>
+            <form class="js-del" method="POST" action="/passenger/ticket/{{ tid }}/delete" hidden>
+              <button type="submit" class="pd-btn danger">Delete expired ticket</button>
+            </form>
+          </div>
+          {% endif %}
+        </article>
+      {% endfor %}
+    {% else %}
+      <div class="pd-empty">You have no tickets yet. Pick a train in the timetable and select Buy.</div>
+    {% endif %}
+  </div>
+</aside>
+
+<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
+<script type="application/json" id="routes-data">
+{{ cor|tojson|safe if cor is defined else '[]' }}
+</script>
+<script>
+(function () {
+  /* ---------- fares: from the admin's route pricing ---------- */
+  var ROUTES = JSON.parse(document.getElementById('routes-data').textContent || '[]');
+  var NOON = 720, MAX_QTY = 10;
+
+  function $(id){ return document.getElementById(id); }
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+  function money(n){ return 'R' + n.toFixed(2); }
+  function iso(d){ return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function fmt(d){ return d.toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); }
+  function fromIso(s){ var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function toMin(hhmm){ var p = hhmm.split(':'); return +p[0] * 60 + +p[1]; }
+  function fareFor(r, dep){ return toMin(dep) < NOON ? r.morning : r.afternoon; }
+  function bandFor(dep){ return toMin(dep) < NOON ? 'Morning fare' : 'Afternoon fare'; }
+
+  /* ---------- map: same stops, routes and colours as the other dashboards ---------- */
+  (function () {
+    var stops = { 'Cape Town': [-33.9249, 18.4241], 'Chris Han': [-34.0400, 18.6750], 'Cape Flats': [-34.0035, 18.5980], 'Bellville': [-33.9005, 18.6290] };
+    var lines = [
+      { from: 'Chris Han',  color: '#27ae60', label: 'Moving: Chris Han to Cape Town' },
+      { from: 'Bellville',  color: '#c0392b', label: 'Stopped: Bellville to Cape Town' },
+      { from: 'Cape Flats', color: '#f39c12', label: 'Waiting: Cape Flats to Cape Town' }
+    ];
+    var el = $('liveMap');
+    if (el._leaflet_id) { var f = el.cloneNode(false); el.parentNode.replaceChild(f, el); el = f; }
+    var map = L.map(el).setView([-33.97, 18.55], 10);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+    lines.forEach(function (r) { L.polyline([stops[r.from], stops['Cape Town']], { color: r.color, weight: 6, opacity: .9 }).addTo(map).bindTooltip(r.label, { sticky: true }); });
+    Object.keys(stops).forEach(function (n) { L.marker(stops[n], { icon: L.divIcon({ className: '', html: '<span class="pd-pin">' + n + '</span>' }) }).addTo(map); });
+    var bounds = L.latLngBounds(Object.values(stops));
+    map.fitBounds(bounds, { padding: [40, 40] });
+    if (navigator.geolocation) {
+      var me;
+      navigator.geolocation.watchPosition(function (p) {
+        var ll = [p.coords.latitude, p.coords.longitude];
+        if (!me) { me = L.marker(ll, { icon: L.divIcon({ className: '', html: '<span class="pd-pin me">You are here</span>' }) }).addTo(map); bounds.extend(ll); map.fitBounds(bounds, { padding: [40, 40] }); }
+        else { me.setLatLng(ll); }
+      }, function () {}, { enableHighAccuracy: true });
+    }
+  })();
+
+  /* ---------- clock ---------- */
+  var clock = $('pdClock');
+  function tick(){ var d = new Date(); clock.textContent = pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  tick(); setInterval(tick, 15000);
+
+  /* ---------- timetable days: next occurrence of each weekday (today counts) ---------- */
+  var keys = ['sun','mon','tue','wed','thu','fri','sat'];
+  var now0 = new Date(), todayKey = keys[now0.getDay()];
+  var day = (todayKey === 'sun') ? 'mon' : todayKey, route = 'all';
+  var dayDates = {};
+  (function () {
+    var base = new Date(now0.getFullYear(), now0.getMonth(), now0.getDate()), dow = base.getDay();
+    ['mon','tue','wed','thu','fri','sat'].forEach(function (k, i) {
+      var d = new Date(base); d.setDate(base.getDate() + ((i + 1 - dow + 7) % 7)); dayDates[k] = d;
+    });
+  })();
+
+  var dayChips = document.querySelectorAll('.chip[data-day]');
+  var routeChips = document.querySelectorAll('.chip[data-route]');
+  var panels = document.querySelectorAll('.pd-pair');
+
+  dayChips.forEach(function (c) {
+    var d = dayDates[c.getAttribute('data-day')];
+    c.querySelector('.dd').textContent = d.getDate() + ' ' + d.toLocaleDateString('en-ZA', { month: 'short' });
+    if (c.getAttribute('data-day') === todayKey) c.classList.add('is-today');
+  });
+  document.querySelectorAll('.dtitle').forEach(function (el) {
+    var k = el.getAttribute('data-day'), d = dayDates[k];
+    el.textContent = d.toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    if (k === todayKey) { var t = document.createElement('em'); t.className = 'tag-today'; t.textContent = 'Today'; el.after(t); }
+  });
+  $('ttToday').innerHTML = (todayKey === 'sun')
+    ? 'Today is <b>' + now0.toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + '</b> &middot; no Sunday service, showing Monday'
+    : 'Today: <b>' + now0.toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + '</b> &middot; first train 05:00 &middot; last 19:00';
+
+  function render() {
+    dayChips.forEach(function (c) { c.setAttribute('aria-pressed', c.getAttribute('data-day') === day ? 'true' : 'false'); });
+    routeChips.forEach(function (c) { c.setAttribute('aria-pressed', c.getAttribute('data-route') === route ? 'true' : 'false'); });
+    panels.forEach(function (p) {
+      var okDay = p.getAttribute('data-day-panel') === day;
+      var okRoute = route === 'all' || p.getAttribute('data-route-panel') === route;
+      p.classList.toggle('hide', !(okDay && okRoute));
+    });
+    markRows();
+  }
+  dayChips.forEach(function (c) { c.addEventListener('click', function () { day = c.getAttribute('data-day'); render(); }); });
+  routeChips.forEach(function (c) { c.addEventListener('click', function () { route = c.getAttribute('data-route'); render(); }); });
+
+  function markRows() {
+    var now = new Date(), mins = now.getHours() * 60 + now.getMinutes();
+    document.querySelectorAll('.pd-dir tbody tr').forEach(function (tr) {
+      tr.classList.remove('past', 'next'); var o = tr.querySelector('.tag-next'); if (o) o.remove();
+    });
+    if (day !== todayKey) return;
+    document.querySelectorAll('.pd-pair:not(.hide) .pd-dir').forEach(function (panel) {
+      var found = false;
+      panel.querySelectorAll('tbody tr').forEach(function (tr) {
+        var t = toMin(tr.getAttribute('data-dep'));
+        if (t < mins) tr.classList.add('past');
+        else if (!found) {
+          found = true; tr.classList.add('next');
+          var s = document.createElement('span'); s.className = 'tag-next'; s.textContent = 'Next';
+          tr.querySelector('.trainno').after(s);
+        }
+      });
+    });
+  }
+  render(); setInterval(markRows, 30000);
+
+  /* ---------- shared helpers for both forms ---------- */
+  var modal = $('buyModal'), form = $('buyForm'), editModal = $('editModal'), editForm = $('editForm');
+  var lastFocus = null;
+
+  function fail(id, msg) {
+    var w = $(id).closest('.pd-field'); w.classList.add('bad'); w.querySelector('.err').textContent = msg; return false;
+  }
+  function clearErrors(root){ root.querySelectorAll('.pd-field.bad').forEach(function (w) { w.classList.remove('bad'); }); }
+  function focusBad(root){ var b = root.querySelector('.pd-field.bad input,.pd-field.bad select'); if (b) b.focus(); }
+  function okName(v){ v = v.trim(); return v.length >= 5 && v.split(/\s+/).length >= 2; }
+  function okPhone(v){ return /^(?:\+?27|0)?\d{9}$/.test(v.replace(/[\s()-]/g, '')); }
+  function okEmail(v){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()); }
+  function luhn(num) { var s = 0, alt = false; for (var i = num.length - 1; i >= 0; i--) { var d = +num[i]; if (alt) { d *= 2; if (d > 9) d -= 9; } s += d; alt = !alt; } return s % 10 === 0; }
+
+  /* ---------- buy wizard ---------- */
+  var pick = null, cur = 1;
+  var stepEls = form.querySelectorAll('[data-step]'), stepLis = $('buySteps').children;
+  var btnBack = $('btnBack'), btnNext = $('btnNext'), btnPay = $('btnPay'), qty = $('f_qty');
+
+  function quantity(){ var q = parseInt(qty.value, 10); return isNaN(q) ? 0 : Math.min(Math.max(q, 0), MAX_QTY); }
+  function unit(){ return pick ? fareFor(pick.r, pick.dep) : 0; }
+  function total(){ return unit() * quantity(); }
+
+  function row(dl, a, b) {
+    var d = document.createElement('div'), x = document.createElement('dt'), y = document.createElement('dd');
+    x.textContent = a; y.textContent = b; d.appendChild(x); d.appendChild(y); dl.appendChild(d);
+  }
+  function refresh() {
+    var t = money(total()); $('totalNow').textContent = t; $('payDue').textContent = t; btnPay.textContent = 'Pay ' + t;
+    $('h_price').value = unit().toFixed(2);
+  }
+  function drawTrip() {
+    var dl = $('tripSum'); dl.innerHTML = '';
+    row(dl, 'Route', pick.r.name + ' \u21c4 Cape Town');
+    row(dl, 'Direction', pick.dir);
+    row(dl, 'Train', pick.train + ' departs ' + pick.dep);
+    row(dl, 'Travel date', fmt(fromIso(pick.date)));
+    row(dl, bandFor(pick.dep), money(unit()) + ' per ticket');
+  }
+  function showStep(n) {
+    cur = n;
+    stepEls.forEach(function (s) { s.hidden = (+s.getAttribute('data-step') !== n); });
+    for (var i = 0; i < stepLis.length; i++) stepLis[i].className = (i + 1 === n) ? 'on' : (i + 1 < n ? 'done' : '');
+    btnBack.hidden = (n === 1); btnNext.hidden = (n === 4); btnPay.hidden = (n !== 4);
+    if (n === 2) drawTrip();
+    if (n === 4) buildReview();
+    refresh();
+    var first = stepEls[n - 1].querySelector('input:not([type=hidden]),select'); if (first) first.focus();
+    modal.querySelector('.pd-body').scrollTop = 0;
+  }
+  function validate(n) {
+    clearErrors(form); var ok = true, v;
+    if (n === 1) {
+      if (!okName($('f_name').value)) ok = fail('f_name', 'Enter your first name and surname.');
+      if (!/^[A-Za-z0-9]{6,20}$/.test($('f_id').value.replace(/\s/g, ''))) ok = fail('f_id', 'Enter a valid ID or passport number (6 to 20 letters or digits).');
+      if (!okPhone($('f_phone').value)) ok = fail('f_phone', 'Enter a valid mobile number, for example 082 123 4567.');
+      if (!okEmail($('f_email').value)) ok = fail('f_email', 'Enter a valid email address.');
+    }
+    if (n === 2) {
+      var q = parseInt(qty.value, 10);
+      if (isNaN(q) || q < 1 || q > MAX_QTY) ok = fail('f_qty', 'Choose between 1 and ' + MAX_QTY + ' tickets.');
+      var now = new Date();
+      if (pick.date === iso(now) && toMin(pick.dep) <= now.getHours() * 60 + now.getMinutes()) ok = fail('f_when', 'This train has already left. Choose a later train or another day.');
+    }
+    if (n === 3) {
+      v = $('f_card').value.replace(/\s/g, '');
+      if ($('f_cname').value.trim().length < 3) ok = fail('f_cname', 'Enter the name shown on the card.');
+      if (!/^\d{13,19}$/.test(v) || !luhn(v)) ok = fail('f_card', 'That card number is not valid. Check the digits.');
+      var m = $('f_exp').value.match(/^(\d{2})\/(\d{2})$/);
+      if (!m || +m[1] < 1 || +m[1] > 12) ok = fail('f_exp', 'Use the format MM/YY.');
+      else if (new Date(2000 + +m[2], +m[1], 1) <= new Date()) ok = fail('f_exp', 'This card has expired.');
+      if (!/^\d{3,4}$/.test($('f_cvv').value)) ok = fail('f_cvv', 'Enter the 3 or 4 digit security code.');
+    }
+    if (!ok) focusBad(form);
+    return ok;
+  }
+  function buildReview() {
+    var last4 = $('f_card').value.replace(/\s/g, '').slice(-4); $('h_last4').value = last4;
+    var dl = $('reviewList'); dl.innerHTML = '';
+    row(dl, 'Passenger', $('f_name').value.trim());
+    row(dl, 'ID / passport', $('f_id').value.trim());
+    row(dl, 'Contact', $('f_phone').value.trim() + ' \u00b7 ' + $('f_email').value.trim());
+    row(dl, 'Route', pick.r.name + ' \u21c4 Cape Town');
+    row(dl, 'Trip', pick.dir + ', train ' + pick.train + ', ' + pick.dep);
+    row(dl, 'Travel date', fmt(fromIso(pick.date)));
+    row(dl, 'Tickets', quantity() + ' \u00d7 ' + money(unit()));
+    row(dl, 'Card', '\u2022\u2022\u2022\u2022 ' + last4);
+    row(dl, 'Total to pay', money(total()));
+  }
+  function openBuy(btn) {
+    lastFocus = btn;
+    var r = ROUTES[+btn.getAttribute('data-route')], d = btn.getAttribute('data-day');
+    pick = { r: r, dep: btn.getAttribute('data-dep'), dir: btn.getAttribute('data-dir'), train: btn.getAttribute('data-train'), date: iso(dayDates[d]) };
+    $('h_sid').value = r.sid || ''; $('h_route').value = r.idx; $('h_rkey').value = r.rk; $('h_rname').value = r.name + ' \u21c4 Cape Town';
+    $('h_dir').value = pick.dir; $('h_train').value = pick.train; $('h_dep').value = pick.dep; $('h_date').value = pick.date;
+    qty.value = 1;
+    ['f_card','f_cname','f_exp','f_cvv'].forEach(function (id) { $(id).value = ''; });
+    clearErrors(form); showStep(1);
+    modal.hidden = false; document.body.style.overflow = 'hidden';
+  }
+  function closeModal(m) {
+    m.hidden = true; document.body.style.overflow = '';
+    if (m === modal) ['f_card','f_cname','f_exp','f_cvv'].forEach(function (id) { $(id).value = ''; });
+    if (lastFocus) lastFocus.focus();
+  }
+  document.querySelectorAll('.js-buy').forEach(function (b) { b.addEventListener('click', function () { openBuy(b); }); });
+  btnNext.addEventListener('click', function () { if (validate(cur)) showStep(cur + 1); });
+  btnBack.addEventListener('click', function () { showStep(cur - 1); });
+  form.addEventListener('keydown', function (e) { if (e.key === 'Enter' && cur < 4 && e.target.tagName !== 'BUTTON') { e.preventDefault(); btnNext.click(); } });
+  form.addEventListener('submit', function (e) {
+    if (cur !== 4 || !validate(1) || !validate(2) || !validate(3)) { e.preventDefault(); return; }
+    btnPay.disabled = true; btnPay.textContent = 'Processing\u2026';
+  });
+  qty.addEventListener('input', refresh);
+  $('qMinus').addEventListener('click', function () { qty.value = Math.max(1, quantity() - 1); refresh(); });
+  $('qPlus').addEventListener('click', function () { qty.value = Math.min(MAX_QTY, quantity() + 1); refresh(); });
+  $('f_card').addEventListener('input', function () { var d = this.value.replace(/\D/g, '').slice(0, 19); this.value = d.replace(/(\d{4})(?=\d)/g, '$1 '); });
+  $('f_exp').addEventListener('input', function () { var d = this.value.replace(/\D/g, '').slice(0, 4); this.value = d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d; });
+  $('f_cvv').addEventListener('input', function () { this.value = this.value.replace(/\D/g, ''); });
+
+  /* ---------- edit a purchased ticket ---------- */
+  document.querySelectorAll('.js-edit').forEach(function (b) {
+    b.addEventListener('click', function () {
+      lastFocus = b;
+      editForm.action = '/passenger/ticket/' + encodeURIComponent(b.getAttribute('data-id')) + '/update';
+      $('e_name').value = b.getAttribute('data-name'); $('e_phone').value = b.getAttribute('data-phone');
+      $('e_email').value = b.getAttribute('data-email');
+      var dt = $('e_date'); dt.min = iso(new Date()); dt.value = b.getAttribute('data-date');
+      $('editInfo').textContent = [b.getAttribute('data-route'), b.getAttribute('data-dep') ? 'departs ' + b.getAttribute('data-dep') : ''].filter(Boolean).join(' \u00b7 ');
+      clearErrors(editForm); setCart(false);
+      editModal.hidden = false; document.body.style.overflow = 'hidden'; $('e_name').focus();
+    });
+  });
+  editForm.addEventListener('submit', function (e) {
+    clearErrors(editForm); var ok = true;
+    if (!okName($('e_name').value)) ok = fail('e_name', 'Enter your first name and surname.');
+    if (!okPhone($('e_phone').value)) ok = fail('e_phone', 'Enter a valid mobile number.');
+    if (!okEmail($('e_email').value)) ok = fail('e_email', 'Enter a valid email address.');
+    var v = $('e_date').value;
+    if (!v || v < iso(new Date())) ok = fail('e_date', 'Pick today or a later date.');
+    else if (fromIso(v).getDay() === 0) ok = fail('e_date', 'There is no Sunday service. Pick Monday to Saturday.');
+    if (!ok) { e.preventDefault(); focusBad(editForm); }
+  });
+
+  [modal, editModal].forEach(function (m) {
+    m.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { closeModal(m); }); });
+    m.addEventListener('mousedown', function (e) { if (e.target === m) closeModal(m); });
+  });
+
+  /* ---------- cart drawer ---------- */
+  var drawer = $('cartDrawer'), scrim = $('cartScrim'), cartBtn = $('cartBtn');
+  function setCart(open) {
+    drawer.classList.toggle('open', open); scrim.hidden = !open;
+    drawer.setAttribute('aria-hidden', open ? 'false' : 'true'); cartBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) drawer.querySelector('[data-cart-close]').focus();
+  }
+  cartBtn.addEventListener('click', function () { setCart(!drawer.classList.contains('open')); });
+  drawer.querySelector('[data-cart-close]').addEventListener('click', function () { setCart(false); cartBtn.focus(); });
+  scrim.addEventListener('click', function () { setCart(false); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (!modal.hidden) closeModal(modal); else if (!editModal.hidden) closeModal(editModal); else if (drawer.classList.contains('open')) setCart(false);
+  });
+
+  /* expired tickets: mark them and hide Edit */
+  var expiredCount = 0;
+  document.querySelectorAll('.st[data-expiry]').forEach(function (el) {
+    var raw = el.getAttribute('data-expiry'); if (!raw) return;
+    var d = new Date(raw.replace(' ', 'T'));
+    if (!isNaN(d) && raw.length <= 10) d.setHours(23, 59, 59);
+    if (!isNaN(d) && d < new Date()) {
+      el.textContent = 'Expired'; el.classList.add('exp');
+      var card = el.closest('.pd-ticket'); card.classList.add('is-expired');
+      var ed = card.querySelector('.js-edit'); if (ed) ed.hidden = true;     /* expired tickets cannot be edited */
+      var del = card.querySelector('.js-del'); if (del) del.hidden = false;  /* ...but can be deleted */
+      expiredCount++;
+    }
+  });
+  if (expiredCount > 1) $('purgeForm').hidden = false;
+  document.querySelectorAll('.js-del').forEach(function (f) {
+    f.addEventListener('submit', function (e) { if (!confirm('Delete this expired ticket? This cannot be undone.')) e.preventDefault(); });
+  });
+  $('purgeForm').addEventListener('submit', function (e) {
+    if (!confirm('Delete all ' + expiredCount + ' expired tickets? This cannot be undone.')) e.preventDefault();
+  });
+
+  /* ---------- Code 39 barcode ---------- */
+  var C39 = {'0':'nnnwwnwnn','1':'wnnwnnnnw','2':'nnwwnnnnw','3':'wnwwnnnnn','4':'nnnwwnnnw','5':'wnnwwnnnn','6':'nnwwwnnnn','7':'nnnwnnwnw','8':'wnnwnnwnn','9':'nnwwnnwnn',
+    'A':'wnnnnwnnw','B':'nnwnnwnnw','C':'wnwnnwnnn','D':'nnnnwwnnw','E':'wnnnwwnnn','F':'nnwnwwnnn','G':'nnnnnwwnw','H':'wnnnnwwnn','I':'nnwnnwwnn','J':'nnnnwwwnn',
+    'K':'wnnnnnnww','L':'nnwnnnnww','M':'wnwnnnnwn','N':'nnnnwnnww','O':'wnnnwnnwn','P':'nnwnwnnwn','Q':'nnnnnnwww','R':'wnnnnnwwn','S':'nnwnnnwwn','T':'nnnnwnwwn',
+    'U':'wwnnnnnnw','V':'nwwnnnnnw','W':'wwwnnnnnn','X':'nwnnwnnnw','Y':'wwnnwnnnn','Z':'nwwnwnnnn',
+    '-':'nwnnnnwnw','.':'wwnnnnwnn',' ':'nwwnnnwnn','*':'nwnnwnwnn','$':'nwnwnwnnn','/':'nwnwnnnwn','+':'nwnnnwnwn','%':'nnnwnwnwn'};
+  document.querySelectorAll('.js-barcode').forEach(function (host) {
+    var text = (host.getAttribute('data-code') || '').toUpperCase().replace(/[^0-9A-Z. $\/+%\-]/g, '-');
+    var seq = '*' + text + '*', N = 2, W = 5, x = 12, bars = '';
+    for (var i = 0; i < seq.length; i++) {
+      var pat = C39[seq[i]];
+      for (var j = 0; j < 9; j++) {
+        var w = pat[j] === 'w' ? W : N;
+        if (j % 2 === 0) bars += '<rect x="' + x + '" y="0" width="' + w + '" height="60" fill="#16231f"/>';
+        x += w;
+      }
+      x += N;
+    }
+    host.innerHTML = '<svg viewBox="0 0 ' + (x + 10) + ' 60" preserveAspectRatio="none" role="img" aria-label="Barcode ' + text + '">' + bars + '</svg><code class="num"></code>';
+    host.querySelector('code').textContent = text;
+  });
+})();
+</script>
+{% endblock %}

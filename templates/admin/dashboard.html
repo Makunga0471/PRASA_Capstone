@@ -1,0 +1,328 @@
+{% extends 'base.html' %}
+
+{% block content %}
+{# ---------- Defaults so the page works before the backend is wired up ---------- #}
+{% set route_defaults = [
+  {'key':'chris_han_ct','name':'Chris Han ⇄ Cape Town','morning_price':7,'afternoon_price':12},
+  {'key':'bellville_ct','name':'Bellville ⇄ Cape Town','morning_price':8,'afternoon_price':13},
+  {'key':'cape_flats_ct','name':'Cape Flats ⇄ Cape Town','morning_price':5,'afternoon_price':10}
+] %}
+{% set route_list = routes if routes else route_defaults %}
+{% set permission_list = [
+  ('view_reports','View reports'),
+  ('manage_trains','Manage trains'),
+  ('manage_incidents','Manage incidents'),
+  ('manage_alerts','Manage alerts'),
+  ('manage_work_orders','Manage work orders'),
+  ('set_pricing','Set pricing'),
+  ('manage_users','Manage users')
+] %}
+
+<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
+<style>
+  .ad-grid{display:grid;gap:16px}
+  .ad-stat{position:relative}
+  .ad-view{position:absolute;top:10px;right:10px;width:30px;height:30px;border-radius:50%;border:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.12);color:#fff;cursor:pointer;display:grid;place-items:center;padding:0}
+  .ad-view:hover,.ad-view:focus-visible{background:rgba(255,255,255,.3);outline:2px solid #fff;outline-offset:2px}
+  .ad-view svg{width:16px;height:16px}
+  .ad-table{width:100%;border-collapse:collapse;font-size:.95rem}
+  .ad-table th,.ad-table td{padding:8px 10px;text-align:left;border-bottom:1px solid #e3e6ea;vertical-align:middle}
+  .ad-table input[type=number]{width:90px}
+  .ad-hint{color:#5f6b76;font-size:.85rem;margin:2px 0 10px}
+  .ad-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+  .ad-row label{display:flex;flex-direction:column;font-size:.85rem;gap:3px}
+  .ad-perms{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0}
+  .ad-perms label{flex-direction:row;align-items:center;gap:5px}
+  .ad-scroll{overflow-x:auto}
+  .ad-two{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+  #liveMap{height:420px;border-radius:6px}
+  .ad-legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;font-size:.9rem}
+  .ad-legend i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  .ad-pin{background:#0a3d62;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:5px 8px;border-radius:12px;white-space:nowrap;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);transform:translate(-50%,-50%);display:inline-block}
+  .ad-pin.me{background:#2980b9}
+  dialog.ad-modal{border:0;border-radius:8px;padding:0;width:min(520px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+  dialog.ad-modal::backdrop{background:rgba(0,0,0,.45)}
+  .ad-modal header{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;color:#fff}
+  .ad-modal .ad-body{padding:14px 18px;max-height:60vh;overflow:auto}
+  .ad-modal .ad-close{background:none;border:0;color:#fff;font-size:1.5rem;cursor:pointer;line-height:1}
+  .ad-modal ul{list-style:none;margin:0;padding:0}
+  .ad-modal li{padding:8px 0;border-bottom:1px solid #e3e6ea}
+  .ad-modal li small{display:block;color:#5f6b76}
+</style>
+
+<h2>Admin - Dashboard</h2>
+
+{# ======================= 3. STATS WITH VIEW ICONS ======================= #}
+{% set eye %}<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z'/><circle cx='12' cy='12' r='3'/></svg>{% endset %}
+
+<div class='stats'>
+  <div class='stat ad-stat' style='background:#0a3d62'>
+    <button type='button' class='ad-view' data-modal='m-trains' aria-label='View trains'>{{ eye }}</button>
+    <h3>{{ stats.total_trains }}</h3>
+    <p>Trains</p>
+  </div>
+
+  <div class='stat ad-stat' style='background:#c0392b'>
+    <button type='button' class='ad-view' data-modal='m-incidents' aria-label='View incidents'>{{ eye }}</button>
+    <h3>{{ stats.total_incidents }}</h3>
+    <p>Incidents</p>
+    {% for row in stats.incidents_by_type %}
+      <small style='display:block'>{{ row.type }}: {{ row.count }}</small>
+    {% else %}
+      <small style='display:block'>No incidents</small>
+    {% endfor %}
+  </div>
+
+  <div class='stat ad-stat' style='background:#e58e26'>
+    <button type='button' class='ad-view' data-modal='m-alerts' aria-label='View alerts'>{{ eye }}</button>
+    <h3>{{ stats.total_alerts }}</h3>
+    <p>Alerts</p>
+    {% for row in stats.alerts_by_type %}
+      <small style='display:block'>{{ row.type }}: {{ row.count }}</small>
+    {% else %}
+      <small style='display:block'>No alerts</small>
+    {% endfor %}
+  </div>
+
+  <div class='stat ad-stat' style='background:#574b90'>
+    <button type='button' class='ad-view' data-modal='m-workorders' aria-label='View work orders'>{{ eye }}</button>
+    <h3>{{ stats.total_work_orders }}</h3>
+    <p>Work Orders</p>
+    {% for row in stats.work_orders_by_status %}
+      <small style='display:block'>{{ row.status }}: {{ row.count }}</small>
+    {% else %}
+      <small style='display:block'>No work orders</small>
+    {% endfor %}
+  </div>
+</div>
+
+{# ---- Modals (opened by the eye icons) ---- #}
+<dialog class='ad-modal' id='m-trains'>
+  <header style='background:#0a3d62'><strong>Trains · total {{ stats.total_trains }}</strong><button class='ad-close' data-close aria-label='Close'>&times;</button></header>
+  <div class='ad-body'>
+    <ul>
+      {% for t in (trains or []) %}
+        <li>{{ t.train_number or t.name }}<small>{{ t.line_name }} · {{ t.status }}</small></li>
+      {% else %}
+        <li>{{ stats.total_trains }} train(s) registered. No train details supplied.</li>
+      {% endfor %}
+    </ul>
+  </div>
+</dialog>
+
+<dialog class='ad-modal' id='m-incidents'>
+  <header style='background:#c0392b'><strong>Incidents</strong><button class='ad-close' data-close aria-label='Close'>&times;</button></header>
+  <div class='ad-body'>
+    <ul>
+      {% for i in (default_incidents or []) %}
+        <li>{{ i.type }} – {{ i.description }}<small>{{ i.status }} · {{ i.created_at }}</small></li>
+      {% else %}
+        {% for row in stats.incidents_by_type %}<li>{{ row.type }}<small>{{ row.count }} reported</small></li>
+        {% else %}<li>No incidents.</li>{% endfor %}
+      {% endfor %}
+    </ul>
+  </div>
+</dialog>
+
+<dialog class='ad-modal' id='m-alerts'>
+  <header style='background:#e58e26'><strong>Alerts</strong><button class='ad-close' data-close aria-label='Close'>&times;</button></header>
+  <div class='ad-body'>
+    <ul>
+      {% for a in (default_alerts or []) %}
+        <li>{{ a.type }} – {{ a.message }}<small>{{ a.created_at }}</small></li>
+      {% else %}
+        {% for row in stats.alerts_by_type %}<li>{{ row.type }}<small>{{ row.count }} active</small></li>
+        {% else %}<li>No alerts.</li>{% endfor %}
+      {% endfor %}
+    </ul>
+  </div>
+</dialog>
+
+<dialog class='ad-modal' id='m-workorders'>
+  <header style='background:#574b90'><strong>Work orders</strong><button class='ad-close' data-close aria-label='Close'>&times;</button></header>
+  <div class='ad-body'>
+    <ul>
+      {% for w in (default_work_orders or []) %}
+        <li>{{ w.title }}<small>{{ w.status }} · {{ w.assigned_to }}</small></li>
+      {% else %}
+        {% for row in stats.work_orders_by_status %}<li>{{ row.status }}<small>{{ row.count }} work order(s)</small></li>
+        {% else %}<li>No work orders.</li>{% endfor %}
+      {% endfor %}
+    </ul>
+  </div>
+</dialog>
+
+{# ======================= 4. MAP ======================= #}
+<div class='card'>
+  <h3>Live map</h3>
+  <div id='liveMap'></div>
+  <div class='ad-legend'>
+    <span><i style='background:#27ae60'></i>Moving: 9501 Chris Han to Cape Town</span>
+    <span><i style='background:#c0392b'></i>Stopped: 9101 Bellville to Cape Town</span>
+    <span><i style='background:#f39c12'></i>Waiting: 9201 Cape Flats to Cape Town</span>
+    <span><i style='background:#2980b9'></i>Your location</span>
+  </div>
+</div>
+
+{# ======================= 1. PRICING ======================= #}
+<div class='card'>
+  <h3>Pricing</h3>
+  <p class='ad-hint'>Morning 05:00 – 11:00 · Afternoon 12:00 – 18:00. Each price applies in both directions (to and from Cape Town).</p>
+  <div class='ad-scroll'>
+  <table class='ad-table'>
+    <thead><tr><th>Route</th><th>Morning (R)</th><th>Afternoon (R)</th><th></th></tr></thead>
+    <tbody>
+    {% for r in route_list %}
+      <tr>
+        <form method='POST' action='/admin/route-pricing'>
+          <td>{{ r.name }}<input type='hidden' name='route_key' value='{{ r.key }}'></td>
+          <td><input type='number' step='0.5' min='0' name='morning_price' class='form-control' value='{{ r.morning_price }}' required></td>
+          <td><input type='number' step='0.5' min='0' name='afternoon_price' class='form-control' value='{{ r.afternoon_price }}' required></td>
+          <td><button class='btn btn-success'>Save prices</button></td>
+        </form>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+{# ======================= 2. USERS & PERMISSIONS ======================= #}
+<div class='card'>
+  <h3>Create user</h3>
+  <form method='POST' action='/admin/users/create'>
+    <div class='ad-row'>
+      <label>Full name<input type='text' name='full_name' class='form-control' required></label>
+      <label>Email<input type='email' name='email' class='form-control' required></label>
+      <label>Temporary password<input type='password' name='password' class='form-control' minlength='8' required></label>
+      <label>Role
+        <select name='role' class='form-control'>
+          <option value='operator'>Operator</option>
+          <option value='driver'>Driver</option>
+          <option value='admin'>Admin</option>
+        </select>
+      </label>
+    </div>
+    <div class='ad-perms'>
+      {% for key, label in permission_list %}
+        <label><input type='checkbox' name='permissions' value='{{ key }}'> {{ label }}</label>
+      {% endfor %}
+    </div>
+    <button class='btn btn-success'>Create user</button>
+  </form>
+</div>
+
+<div class='card'>
+  <h3>Users and permissions</h3>
+  <div class='ad-scroll'>
+  <table class='ad-table'>
+    <thead><tr><th>Name</th><th>Role</th><th>Permissions</th><th></th></tr></thead>
+    <tbody>
+    {% for u in (users or []) %}
+      <tr>
+        <form method='POST' action='/admin/users/{{ u.user_id or u.id }}/update'>
+          <td>{{ u.full_name }}<small style='display:block;color:#5f6b76'>{{ u.email }}</small></td>
+          <td>
+            <select name='role' class='form-control'>
+              {% for role in ['operator','driver','admin'] %}
+                <option value='{{ role }}' {{ 'selected' if u.role == role }}>{{ role|capitalize }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td>
+            <div class='ad-perms' style='margin:0'>
+              {% for key, label in permission_list %}
+                <label><input type='checkbox' name='permissions' value='{{ key }}' {{ 'checked' if key in (u.permissions or []) }}> {{ label }}</label>
+              {% endfor %}
+            </div>
+          </td>
+          <td><button class='btn btn-success'>Update</button></td>
+        </form>
+      </tr>
+    {% else %}
+      <tr><td colspan='4'>No users yet. Create one above.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+{# ======================= 3. REPORTS & SYSTEM INFO ======================= #}
+<div class='ad-grid ad-two'>
+  <div class='card'>
+    <h3>Reports</h3>
+    <ul style='list-style:none;padding:0;margin:0;display:grid;gap:8px'>
+      <li><a class='btn btn-success' href='/admin/reports/incidents'>Incidents report</a></li>
+      <li><a class='btn btn-success' href='/admin/reports/alerts'>Alerts report</a></li>
+      <li><a class='btn btn-success' href='/admin/reports/work_orders'>Work orders report</a></li>
+      <li><a class='btn btn-success' href='/admin/reports/revenue'>Ticket revenue report</a></li>
+    </ul>
+  </div>
+  <div class='card'>
+    <h3>System information</h3>
+    <table class='ad-table'>
+      <tr><th>Trains</th><td>{{ stats.total_trains }}</td></tr>
+      <tr><th>Users</th><td>{{ (users or [])|length }}</td></tr>
+      <tr><th>Routes</th><td>{{ route_list|length }}</td></tr>
+      {% for k, v in (system_info or {}).items() %}
+        <tr><th>{{ k }}</th><td>{{ v }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+
+<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
+<script>
+(function () {
+  /* ---- view-icon modals ---- */
+  document.querySelectorAll('[data-modal]').forEach(function (b) {
+    b.addEventListener('click', function () { document.getElementById(b.dataset.modal).showModal(); });
+  });
+  document.querySelectorAll('dialog.ad-modal').forEach(function (d) {
+    d.addEventListener('click', function (e) { if (e.target === d || e.target.hasAttribute('data-close')) d.close(); });
+  });
+
+  /* ---- map ---- */
+  var stops = {
+    'Cape Town':  [-33.9249, 18.4241],
+    'Chris Han':  [-34.0400, 18.6750],   // approximate: adjust to your station
+    'Cape Flats': [-34.0035, 18.5980],   // approximate: adjust to your station
+    'Bellville':  [-33.9005, 18.6290]
+  };
+  var map = L.map('liveMap').setView([-33.97, 18.55], 10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  function pin(name, cls) {
+    return L.marker(stops[name], {
+      icon: L.divIcon({ className: '', html: '<span class="ad-pin ' + (cls || '') + '">' + name + '</span>' })
+    }).addTo(map);
+  }
+  Object.keys(stops).forEach(function (n) { pin(n); });
+
+  var routes = [
+    { from: 'Chris Han',  color: '#27ae60', label: 'Moving: 9501 Chris Han to Cape Town' },
+    { from: 'Bellville',  color: '#c0392b', label: 'Stopped: 9101 Bellville to Cape Town' },
+    { from: 'Cape Flats', color: '#f39c12', label: 'Waiting: 9201 Cape Flats to Cape Town' }
+  ];
+  var bounds = L.latLngBounds(Object.values(stops));
+  routes.forEach(function (r) {
+    L.polyline([stops[r.from], stops['Cape Town']], { color: r.color, weight: 6, opacity: .9 })
+      .addTo(map).bindTooltip(r.label, { sticky: true });
+  });
+  map.fitBounds(bounds, { padding: [40, 40] });
+
+  /* current location of the user */
+  if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(function (p) {
+      var ll = [p.coords.latitude, p.coords.longitude];
+      if (!window._me) {
+        window._me = L.marker(ll, { icon: L.divIcon({ className: '', html: '<span class="ad-pin me">You are here</span>' }) }).addTo(map);
+        bounds.extend(ll); map.fitBounds(bounds, { padding: [40, 40] });
+      } else { window._me.setLatLng(ll); }
+    }, function () { /* permission denied: map still works */ }, { enableHighAccuracy: true });
+  }
+})();
+</script>
+{% endblock %}

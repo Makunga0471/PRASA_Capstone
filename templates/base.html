@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+
+<head>
+    <meta charset='utf-8'>
+    <meta name='viewport' content='width=device-width, initial-scale=1'>
+    <title>PRASA</title>
+    <link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
+    <link rel='stylesheet' href="{{ url_for('static', filename='css/style.css') }}">
+    <script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
+</head>
+
+<body class="role-{{ session.get('role_name','') }}">
+
+    <div class='navbar'>
+        <div class='brand'>
+           <p style='font-size:12px; font-style:italic; color:#311cee'> </p>
+             
+        </div>
+        <div>
+            {% if session.get('email') %}
+                <span>{{ session.email }}</span>
+                <a href="{{ url_for('logout') }}">Logout</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class='container'>
+        {% with m=get_flashed_messages(with_categories=true) %}
+            {% if m %}
+                {% for cat,msg in m %}
+                    <div class='alert alert-{{cat}}'>{{msg}}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </div>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+
+</body>
+
+</html>

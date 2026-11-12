@@ -1,0 +1,155 @@
+{% extends 'base.html' %}
+
+{% block content %}
+{# ---------- Shared route naming: identical to admin_dashboard.html ---------- #}
+{% macro _key(t) %}{% set n = ((t.line_name or t.route_name or t.route or '')|string)|lower %}{% if 'chris' in n %}chris{% elif 'bell' in n %}bell{% elif 'flat' in n %}flats{% endif %}{% endmacro %}
+{% macro route_name(t) %}{% set k = _key(t)|trim %}{% if k == 'chris' %}Chris Han ⇄ Cape Town{% elif k == 'bell' %}Bellville ⇄ Cape Town{% elif k == 'flats' %}Cape Flats ⇄ Cape Town{% else %}{{ t.line_name or '' }}{% endif %}{% endmacro %}
+{% macro route_status(t) %}{% set k = _key(t)|trim %}{% if k == 'chris' %}Moving{% elif k == 'bell' %}Stopped{% elif k == 'flats' %}Waiting{% else %}{{ t.status or '' }}{% endif %}{% endmacro %}
+{% macro route_color(t) %}{% set k = _key(t)|trim %}{% if k == 'chris' %}#27ae60{% elif k == 'bell' %}#c0392b{% elif k == 'flats' %}#f39c12{% else %}#7f8c8d{% endif %}{% endmacro %}
+
+<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
+<style>
+  #liveMap{height:420px;border-radius:6px}
+  .op-legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;font-size:.9rem}
+  .op-legend i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  .op-pin{background:#0a3d62;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:5px 8px;border-radius:12px;white-space:nowrap;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);transform:translate(-50%,-50%);display:inline-block}
+  .op-pin.me{background:#2980b9}
+  .op-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+  .op-dot.chris{background:#27ae60}
+  .op-dot.bell{background:#c0392b}
+  .op-dot.flats{background:#f39c12}
+  .op-dot:not(.chris):not(.bell):not(.flats){background:#7f8c8d}
+  @media (max-width:700px){.op-grid{grid-template-columns:1fr !important}}
+</style>
+
+<h2>Operator - Live Control</h2>
+
+<div class='card'>
+  <div id='liveMap'></div>
+  <div class='op-legend'>
+    <span><i style='background:#27ae60'></i>Moving: 9501 Chris Han to Cape Town</span>
+    <span><i style='background:#c0392b'></i>Stopped: 9101 Bellville to Cape Town</span>
+    <span><i style='background:#f39c12'></i>Waiting: 9201 Cape Flats to Cape Town</span>
+    <span><i style='background:#2980b9'></i>Your location</span>
+  </div>
+</div>
+
+<div class='op-grid' style='display:grid;grid-template-columns:1fr 1fr;gap:10px'>
+  <div class='card'>
+    <h3>Scan QR</h3>
+    <form method='POST' action="{{ url_for('operator_scan_ticket') }}">
+      <input class='form-control' name='qr_code' placeholder='PRASA-5019-ABC123' required>
+      <button class='btn btn-primary' style='width:100%;margin-top:6px'>Validate</button>
+    </form>
+
+    <h3 style='margin-top:12px'>Signal Robots</h3>
+    <form method='POST' action="{{ url_for('operator_signal') }}">
+      <select name='signal_id' class='form-control'>
+        {% for sig in signals %}
+          <option value='{{ sig.signal_id }}'>Signal {{ sig.signal_id }} Station {{ sig.station_id }} - {{ sig.status }}</option>
+        {% endfor %}
+      </select>
+      <select name='status' class='form-control' style='margin:6px 0'>
+        <option value='green'>🟢 Open</option>
+        <option value='red'>🔴 Closed</option>
+      </select>
+      <button class='btn btn-warning' style='width:100%'>Set Robot</button>
+    </form>
+  </div>
+
+  <div class='card'>
+    <h3>Delay</h3>
+    <form method='POST' action="{{ url_for('operator_update_delay') }}">
+      <select name='service_id' class='form-control'>
+        {% for t in trains %}
+          <option value='{{ t.service_id }}'>{{ t.service_number }} · {{ route_name(t) }} +{{ t.delay_minutes }}m</option>
+        {% endfor %}
+      </select>
+      <input type='number' name='delay_minutes' class='form-control' min='0' placeholder='Minutes' style='margin:6px 0'>
+      <input name='reason' class='form-control' placeholder='Reason'>
+      <button class='btn btn-warning' style='width:100%;margin-top:6px'>Update</button>
+    </form>
+
+    <h3 style='margin-top:12px'>Hold for Passing</h3>
+    <form method='POST' action="{{ url_for('operator_hold') }}">
+      <select name='service_id' class='form-control'>
+        {% for t in trains %}
+          <option value='{{ t.service_id }}'>Hold {{ t.service_number }} · {{ route_name(t) }}</option>
+        {% endfor %}
+      </select>
+      <select name='wait_for_id' class='form-control' style='margin:6px 0'>
+        {% for t in trains %}
+          <option value='{{ t.service_id }}'>Wait for {{ t.service_number }} · {{ route_name(t) }}</option>
+        {% endfor %}
+      </select>
+      <button class='btn btn-danger' style='width:100%'>Hold</button>
+    </form>
+  </div>
+</div>
+
+<div class='card'>
+  <h3>Live Trains</h3>
+  <table>
+    <tr><th>Train</th><th>Route</th><th>Motion</th><th>Reason</th><th>Signal</th></tr>
+    <tbody id='live-trains-body'>
+      {% for t in trains %}
+      <tr>
+        <td>{{ t.service_number }}</td>
+        <td>{{ route_name(t) }}</td>
+        <td><span class='op-dot {{ _key(t)|trim }}'></span>{{ route_status(t) }}</td>
+        <td>{{ t.delay_reason or '' }}</td>
+        <td></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
+<script>
+window.addEventListener('load', function () {
+  /* Same stops, routes and colours as the admin dashboard */
+  var stops = {
+    'Cape Town':  [-33.9249, 18.4241],
+    'Chris Han':  [-34.0400, 18.6750],
+    'Cape Flats': [-34.0035, 18.5980],
+    'Bellville':  [-33.9005, 18.6290]
+  };
+  var routes = [
+    { from: 'Chris Han',  color: '#27ae60', label: 'Moving: 9501 Chris Han to Cape Town' },
+    { from: 'Bellville',  color: '#c0392b', label: 'Stopped: 9101 Bellville to Cape Town' },
+    { from: 'Cape Flats', color: '#f39c12', label: 'Waiting: 9201 Cape Flats to Cape Town' }
+  ];
+
+  /* If base.html already started a map in #liveMap, start clean */
+  var el = document.getElementById('liveMap');
+  if (el._leaflet_id) { var fresh = el.cloneNode(false); el.parentNode.replaceChild(fresh, el); el = fresh; }
+
+  var map = L.map(el).setView([-33.97, 18.55], 10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  routes.forEach(function (r) {
+    L.polyline([stops[r.from], stops['Cape Town']], { color: r.color, weight: 6, opacity: .9 })
+      .addTo(map).bindTooltip(r.label, { sticky: true });
+  });
+  Object.keys(stops).forEach(function (n) {
+    L.marker(stops[n], { icon: L.divIcon({ className: '', html: '<span class="op-pin">' + n + '</span>' }) }).addTo(map);
+  });
+  var bounds = L.latLngBounds(Object.values(stops));
+  map.fitBounds(bounds, { padding: [40, 40] });
+
+  if (navigator.geolocation) {
+    var me;
+    navigator.geolocation.watchPosition(function (p) {
+      var ll = [p.coords.latitude, p.coords.longitude];
+      if (!me) {
+        me = L.marker(ll, { icon: L.divIcon({ className: '', html: '<span class="op-pin me">You are here</span>' }) }).addTo(map);
+        bounds.extend(ll); map.fitBounds(bounds, { padding: [40, 40] });
+      } else { me.setLatLng(ll); }
+    }, function () {}, { enableHighAccuracy: true });
+  }
+});
+</script>
+{% endblock %}

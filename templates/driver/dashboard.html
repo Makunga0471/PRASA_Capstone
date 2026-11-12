@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+
+{% block content %}
+{# ---------- Shared route naming: identical to admin and operator dashboards ---------- #}
+{% macro _key(t) %}{% set n = ((t.line_name or t.route_name or t.route or '')|string)|lower %}{% if 'chris' in n %}chris{% elif 'bell' in n %}bell{% elif 'flat' in n %}flats{% endif %}{% endmacro %}
+{% macro route_name(t) %}{% set k = _key(t)|trim %}{% if k == 'chris' %}Chris Han ⇄ Cape Town{% elif k == 'bell' %}Bellville ⇄ Cape Town{% elif k == 'flats' %}Cape Flats ⇄ Cape Town{% else %}{{ t.line_name or '' }}{% endif %}{% endmacro %}
+
+<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
+<style>
+  #liveMap{height:420px;border-radius:6px}
+  .dr-legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;font-size:.9rem}
+  .dr-legend i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  .dr-pin{background:#0a3d62;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:5px 8px;border-radius:12px;white-space:nowrap;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);transform:translate(-50%,-50%);display:inline-block}
+  .dr-pin.me{background:#2980b9}
+  .dr-scroll{overflow-x:auto}
+</style>
+
+<h2>Driver - Operational</h2>
+
+<div class='card'>
+  <div id='liveMap'></div>
+  <div class='dr-legend'>
+    <span><i style='background:#27ae60'></i>Moving: Chris Han to Cape Town</span>
+    <span><i style='background:#c0392b'></i>Stopped: Bellville to Cape Town</span>
+    <span><i style='background:#f39c12'></i>Waiting: Cape Flats to Cape Town</span>
+    <span><i style='background:#2980b9'></i>Your location</span>
+  </div>
+</div>
+
+<div class='card'>
+  <h3>Trains - Motion &amp; Signal</h3>
+  <div class='dr-scroll'>
+  <table>
+    <tr><th>Train</th><th>Route</th><th>Motion / Signal</th><th>Booked</th><th>Actions</th></tr>
+    {% for t in trains %}
+    <tr>
+      <td><b>{{ t.service_number }}</b></td>
+      <td>{{ route_name(t) }}</td>
+      <td>
+        <span class='status-dot {{ "dot-moving" if t.motion_state=="moving" else "dot-waiting" if t.motion_state=="waiting" else "dot-stopped" }}'></span>{{ t.motion_state }}<br>
+        <small>{{ '🔴 Closed' if t.signal_status=='red' else '🟢 Open' }}</small><br>
+        {% if t.waiting_reason %}<span class='waiting-reason'>{{ t.waiting_reason }}</span>{% endif %}
+      </td>
+      <td>{{ (manifests[t.service_id] or [])|length }} booked</td>
+      <td>
+        <form method='POST' action="{{ url_for('driver_log_departure', service_id=t.service_id) }}" style='display:inline'>
+          <button class='btn btn-success' style='padding:4px 8px;font-size:11px'>Depart</button>
+        </form>
+        <form method='POST' action="{{ url_for('driver_log_arrival', service_id=t.service_id) }}" style='display:inline'>
+          <button class='btn btn-primary' style='padding:4px 8px;font-size:11px'>Arrive</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</div>
+
+<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
+<script>
+window.addEventListener('load', function () {
+  /* Same stops, routes and colours as the admin and operator dashboards */
+  var stops = {
+    'Cape Town':  [-33.9249, 18.4241],
+    'Chris Han':  [-34.0400, 18.6750],
+    'Cape Flats': [-34.0035, 18.5980],
+    'Bellville':  [-33.9005, 18.6290]
+  };
+  var routes = [
+    { from: 'Chris Han',  color: '#27ae60', label: 'Moving: Chris Han to Cape Town' },
+    { from: 'Bellville',  color: '#c0392b', label: 'Stopped: Bellville to Cape Town' },
+    { from: 'Cape Flats', color: '#f39c12', label: 'Waiting: Cape Flats to Cape Town' }
+  ];
+
+  /* If base.html already started a map in #liveMap, start clean */
+  var el = document.getElementById('liveMap');
+  if (el._leaflet_id) { var fresh = el.cloneNode(false); el.parentNode.replaceChild(fresh, el); el = fresh; }
+
+  var map = L.map(el).setView([-33.97, 18.55], 10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  routes.forEach(function (r) {
+    L.polyline([stops[r.from], stops['Cape Town']], { color: r.color, weight: 6, opacity: .9 })
+      .addTo(map).bindTooltip(r.label, { sticky: true });
+  });
+  Object.keys(stops).forEach(function (n) {
+    L.marker(stops[n], { icon: L.divIcon({ className: '', html: '<span class="dr-pin">' + n + '</span>' }) }).addTo(map);
+  });
+  var bounds = L.latLngBounds(Object.values(stops));
+  map.fitBounds(bounds, { padding: [40, 40] });
+
+  if (navigator.geolocation) {
+    var me;
+    navigator.geolocation.watchPosition(function (p) {
+      var ll = [p.coords.latitude, p.coords.longitude];
+      if (!me) {
+        me = L.marker(ll, { icon: L.divIcon({ className: '', html: '<span class="dr-pin me">You are here</span>' }) }).addTo(map);
+        bounds.extend(ll); map.fitBounds(bounds, { padding: [40, 40] });
+      } else { me.setLatLng(ll); }
+    }, function () {}, { enableHighAccuracy: true });
+  }
+});
+</script>
+{% endblock %}

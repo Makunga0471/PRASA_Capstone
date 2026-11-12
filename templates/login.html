@@ -1,0 +1,881 @@
+{% extends 'base.html' %}
+
+
+
+{# Stop base.html from printing flash messages at the top of the page.
+
+   This only works if base.html wraps its flash loop in {% block flash %}...{% endblock %} (see notes). #}
+
+{% block flash %}{% endblock %}
+
+
+
+{% block content %}
+
+
+
+<!-- PRASA Login — scoped styles (prefixed prasa- to avoid clashing with base.html) -->
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+
+
+<style>
+
+  .prasa-page {
+
+    --prasa-blue: hsl(224, 89%, 43%);
+
+    --prasa-blue-dark: hsl(224, 72%, 33%);
+
+    --prasa-blue-soft: hsl(224, 89%, 96%);
+
+    --prasa-gold: hsl(42, 92%, 52%);
+
+    --prasa-ink: hsl(224, 30%, 16%);
+
+    --prasa-muted: hsl(224, 12%, 48%);
+
+    --prasa-line: hsl(224, 24%, 91%);
+
+    --prasa-radius: 16px;
+
+
+
+    display: flex;
+
+    justify-content: center;
+
+    padding: 48px 16px 64px;
+
+    font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+
+    color: var(--prasa-ink);
+
+    background:
+
+      radial-gradient(900px 420px at 85% -10%, hsl(224, 89%, 43% / 0.10), transparent 65%),
+
+      radial-gradient(700px 380px at 0% 100%, hsl(42, 92%, 52% / 0.10), transparent 60%);
+
+  }
+
+
+
+  .prasa-card {
+
+    width: 100%;
+
+    max-width: 420px;
+
+    background: #ffffff;
+
+    border: 1px solid var(--prasa-line);
+
+    border-radius: calc(var(--prasa-radius) + 8px);
+
+    box-shadow:
+
+      0 1px 2px hsl(224 30% 16% / 0.05),
+
+      0 12px 32px -12px hsl(224 60% 25% / 0.18);
+
+    padding: 36px 32px 32px;
+
+  }
+
+
+
+  /* --- Brand header --- */
+
+  .prasa-brand {
+
+    display: flex;
+
+    flex-direction: column;
+
+    align-items: center;
+
+    text-align: center;
+
+    gap: 10px;
+
+    margin-bottom: 28px;
+
+  }
+
+
+
+  .prasa-logo {
+
+    width: 56px;
+
+    height: 56px;
+
+    display: grid;
+
+    place-items: center;
+
+    border-radius: 18px;
+
+    background: linear-gradient(140deg, var(--prasa-blue), var(--prasa-blue-dark));
+
+    box-shadow: 0 10px 22px -10px hsl(224 89% 43% / 0.55);
+
+    color: #fff;
+
+  }
+
+
+
+  .prasa-card h2 {
+
+    margin: 0;
+
+    font-family: 'Sora', 'Manrope', sans-serif;
+
+    font-size: 24px;
+
+    font-weight: 700;
+
+    letter-spacing: -0.02em;
+
+    color: var(--prasa-ink);
+
+  }
+
+
+
+  .prasa-taglines {
+
+    display: flex;
+
+    flex-wrap: wrap;
+
+    justify-content: center;
+
+    column-gap: 8px;
+
+    row-gap: 2px;
+
+    font-size: 12px;
+
+    font-style: italic;
+
+    font-weight: 600;
+
+    color: var(--prasa-blue);
+
+  }
+
+
+
+  .prasa-taglines span + span::before {
+
+    content: "·";
+
+    margin-right: 8px;
+
+    color: var(--prasa-muted);
+
+  }
+
+
+
+  .prasa-rule {
+
+    height: 3px;
+
+    width: 56px;
+
+    margin: 4px auto 0;
+
+    border-radius: 999px;
+
+    background: linear-gradient(90deg, var(--prasa-gold), var(--prasa-blue));
+
+  }
+
+
+
+  /* --- Form --- */
+
+  .prasa-card form {
+
+    display: flex;
+
+    flex-direction: column;
+
+    gap: 18px;
+
+  }
+
+
+
+  .prasa-field {
+
+    display: flex;
+
+    flex-direction: column;
+
+    gap: 6px;
+
+  }
+
+
+
+  .prasa-field label {
+
+    font-size: 13px;
+
+    font-weight: 700;
+
+    letter-spacing: 0.01em;
+
+    color: var(--prasa-ink);
+
+  }
+
+
+
+  .prasa-input-wrap {
+
+    position: relative;
+
+    display: flex;
+
+    align-items: center;
+
+  }
+
+
+
+  .prasa-input {
+
+    width: 100%;
+
+    height: 48px;
+
+    padding: 0 76px 0 44px;
+
+    font: 500 14.5px/1 'Manrope', sans-serif;
+
+    color: var(--prasa-ink);
+
+    background: hsl(224, 40%, 98%);
+
+    border: 1.5px solid var(--prasa-line);
+
+    border-radius: var(--prasa-radius);
+
+    outline: none;
+
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+
+  }
+
+
+
+  .prasa-input::placeholder {
+
+    color: hsl(224, 12%, 62%);
+
+  }
+
+
+
+  .prasa-input:focus {
+
+    background: #fff;
+
+    border-color: var(--prasa-blue);
+
+    box-shadow: 0 0 0 4px hsl(224 89% 43% / 0.12);
+
+  }
+
+
+
+  .prasa-input-icon {
+
+    position: absolute;
+
+    left: 15px;
+
+    display: grid;
+
+    place-items: center;
+
+    color: var(--prasa-muted);
+
+    pointer-events: none;
+
+  }
+
+
+
+  .prasa-input-actions {
+
+    position: absolute;
+
+    right: 8px;
+
+    display: flex;
+
+    align-items: center;
+
+    gap: 2px;
+
+  }
+
+
+
+  .prasa-icon-btn {
+
+    display: grid;
+
+    place-items: center;
+
+    width: 32px;
+
+    height: 32px;
+
+    padding: 0;
+
+    border: 0;
+
+    border-radius: 9px;
+
+    background: transparent;
+
+    color: var(--prasa-muted);
+
+    cursor: pointer;
+
+    transition: background 0.15s ease, color 0.15s ease;
+
+  }
+
+
+
+  .prasa-icon-btn:hover {
+
+    background: var(--prasa-blue-soft);
+
+    color: var(--prasa-blue);
+
+  }
+
+
+
+  .prasa-icon-btn:focus-visible {
+
+    outline: 2px solid var(--prasa-blue);
+
+    outline-offset: 1px;
+
+  }
+
+
+
+  /* --- Buttons --- */
+
+  .prasa-btn {
+
+    width: 100%;
+
+    height: 50px;
+
+    display: inline-flex;
+
+    align-items: center;
+
+    justify-content: center;
+
+    gap: 8px;
+
+    font: 700 15px/1 'Manrope', sans-serif;
+
+    border: 0;
+
+    border-radius: var(--prasa-radius);
+
+    cursor: pointer;
+
+    transition: transform 0.12s ease, box-shadow 0.15s ease, background 0.15s ease;
+
+  }
+
+
+
+  .prasa-btn:active {
+
+    transform: translateY(1px);
+
+  }
+
+
+
+  .prasa-btn-primary {
+
+    color: #fff;
+
+    background: linear-gradient(140deg, var(--prasa-blue), var(--prasa-blue-dark));
+
+    box-shadow: 0 12px 24px -12px hsl(224 89% 43% / 0.65);
+
+  }
+
+
+
+  .prasa-btn-primary:hover {
+
+    box-shadow: 0 14px 28px -12px hsl(224 89% 43% / 0.75);
+
+  }
+
+
+
+  .prasa-btn-secondary {
+
+    color: var(--prasa-blue);
+
+    background: var(--prasa-blue-soft);
+
+    border: 1.5px solid hsl(224 89% 43% / 0.25);
+
+  }
+
+
+
+  .prasa-btn-secondary:hover {
+
+    background: hsl(224 89% 43% / 0.14);
+
+  }
+
+
+
+  /* Makes the Register link look and size like the buttons (no underline) */
+
+  a.prasa-btn {
+
+    text-decoration: none;
+
+    box-sizing: border-box;
+
+  }
+
+
+
+  /* --- Validation / flash messages (shown directly below the Login button) --- */
+
+  .prasa-messages {
+
+    display: flex;
+
+    flex-direction: column;
+
+    gap: 8px;
+
+    margin-top: 14px;
+
+  }
+
+
+
+  .prasa-alert {
+
+    display: flex;
+
+    align-items: flex-start;
+
+    gap: 10px;
+
+    padding: 12px 14px;
+
+    font-size: 13px;
+
+    font-weight: 600;
+
+    line-height: 1.45;
+
+    border-radius: 12px;
+
+    border: 1px solid;
+
+  }
+
+
+
+  .prasa-alert svg {
+
+    flex: none;
+
+    margin-top: 1px;
+
+  }
+
+
+
+  /* default / error / danger */
+
+  .prasa-alert,
+
+  .prasa-alert-error,
+
+  .prasa-alert-danger {
+
+    color: hsl(0, 62%, 34%);
+
+    background: hsl(0, 86%, 97%);
+
+    border-color: hsl(0, 70%, 88%);
+
+  }
+
+
+
+  /* locked account */
+
+  .prasa-alert-warning {
+
+    color: hsl(32, 80%, 26%);
+
+    background: hsl(42, 100%, 94%);
+
+    border-color: hsl(42, 85%, 78%);
+
+  }
+
+
+
+  .prasa-alert-success {
+
+    color: hsl(150, 60%, 22%);
+
+    background: hsl(150, 60%, 95%);
+
+    border-color: hsl(150, 40%, 80%);
+
+  }
+
+
+
+  .prasa-alert-info {
+
+    color: var(--prasa-blue-dark);
+
+    background: var(--prasa-blue-soft);
+
+    border-color: hsl(224 89% 43% / 0.2);
+
+  }
+
+
+
+  .prasa-register {
+
+    display: flex;
+
+    flex-direction: column;
+
+    align-items: center;
+
+    gap: 10px;
+
+    margin-top: 20px;
+
+  }
+
+
+
+  .prasa-register p {
+
+    margin: 0;
+
+    font-size: 12.5px;
+
+    font-weight: 600;
+
+    color: var(--prasa-muted);
+
+  }
+
+
+
+  .prasa-footer {
+
+    margin-top: 24px;
+
+    padding-top: 16px;
+
+    border-top: 1px solid var(--prasa-line);
+
+    text-align: center;
+
+    font-size: 11px;
+
+    color: var(--prasa-muted);
+
+  }
+
+</style>
+
+
+
+<div class="prasa-page">
+
+  <div class="prasa-card">
+
+
+
+    <div class="prasa-brand">
+
+      <div class="prasa-logo" aria-hidden="true">
+
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+
+          <rect x="5" y="3" width="14" height="14" rx="3"/>
+
+          <path d="M5 11h14"/>
+
+          <circle cx="9" cy="14.5" r="0.5" fill="currentColor"/>
+
+          <circle cx="15" cy="14.5" r="0.5" fill="currentColor"/>
+
+          <path d="M8.5 20l-1.5 2M15.5 20l1.5 2M8 17.5h8"/>
+
+        </svg>
+
+      </div>
+
+      <h2>PRASA Login</h2>
+
+      <div class="prasa-rule"></div>
+
+      <div class="prasa-taglines">
+
+        <span>The People's Train</span>
+
+        <span>Stimela sa Batho</span>
+
+        <span>Isitimela Sabantu</span>
+
+      </div>
+
+    </div>
+
+
+
+    <form method="POST">
+
+
+
+      <div class="prasa-field">
+
+        <label for="email">Email</label>
+
+        <div class="prasa-input-wrap">
+
+          <span class="prasa-input-icon" aria-hidden="true">
+
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+
+              <rect x="3" y="5" width="18" height="14" rx="3"/>
+
+              <path d="M3 8l9 6 9-6"/>
+
+            </svg>
+
+          </span>
+
+          <input class="prasa-input" type="email" id="email" name="email" required placeholder="passenger@prasa.co.za" autocomplete="email">
+
+          <div class="prasa-input-actions">
+
+            <button type="button" class="prasa-icon-btn" onclick="clearInput('email')" aria-label="Clear email">
+
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+
+                <path d="M18 6L6 18M6 6l12 12"/>
+
+              </svg>
+
+            </button>
+
+          </div>
+
+        </div>
+
+      </div>
+
+
+
+      <div class="prasa-field">
+
+        <label for="password">Password</label>
+
+        <div class="prasa-input-wrap">
+
+          <span class="prasa-input-icon" aria-hidden="true">
+
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+
+              <rect x="4" y="10" width="16" height="10" rx="3"/>
+
+              <path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+
+              <circle cx="12" cy="15" r="1" fill="currentColor"/>
+
+            </svg>
+
+          </span>
+
+          <input class="prasa-input" type="password" id="password" name="password" required placeholder="Password" autocomplete="current-password">
+
+          <div class="prasa-input-actions">
+
+            <button type="button" class="prasa-icon-btn" id="eyeIcon" onclick="togglePassword()" aria-label="Show password">
+
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+
+                <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/>
+
+                <circle cx="12" cy="12" r="2.75"/>
+
+              </svg>
+
+            </button>
+
+            <button type="button" class="prasa-icon-btn" onclick="clearInput('password')" aria-label="Clear password">
+
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+
+                <path d="M18 6L6 18M6 6l12 12"/>
+
+              </svg>
+
+            </button>
+
+          </div>
+
+        </div>
+
+      </div>
+
+
+
+      <button type="submit" class="prasa-btn prasa-btn-primary">Login</button>
+
+
+
+    </form>
+
+
+
+    <!-- Validation / flash messages: directly below the Login button -->
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+
+      {% if messages %}
+
+        <div class="prasa-messages" role="alert" aria-live="polite">
+
+          {% for category, message in messages %}
+
+            <div class="prasa-alert prasa-alert-{{ category }}">
+
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+                <circle cx="12" cy="12" r="9"/>
+
+                <path d="M12 7.5v5.5"/>
+
+                <circle cx="12" cy="16.5" r="0.6" fill="currentColor"/>
+
+              </svg>
+
+              <span>{{ message }}</span>
+
+            </div>
+
+          {% endfor %}
+
+        </div>
+
+      {% endif %}
+
+    {% endwith %}
+
+
+
+    <div class="prasa-register">
+
+      <p>Don't have an account?</p>
+
+      <a href="/register" class="prasa-btn prasa-btn-secondary">Register</a>
+
+    </div>
+
+
+
+    <div class="prasa-footer">Passenger Rail Agency of South Africa</div>
+
+
+
+  </div>
+
+</div>
+
+
+
+<script>
+
+    function togglePassword() {
+
+        const i = document.getElementById('password');
+
+        const e = document.getElementById('eyeIcon');
+
+
+
+        if (i.type === 'password') {
+
+            i.type = 'text';
+
+            e.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.75"/><path d="M4 4l16 16"/></svg>';
+
+            e.setAttribute('aria-label', 'Hide password');
+
+        } else {
+
+            i.type = 'password';
+
+            e.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.75"/></svg>';
+
+            e.setAttribute('aria-label', 'Show password');
+
+        }
+
+    }
+
+
+
+    function clearInput(id) {
+
+        document.getElementById(id).value = '';
+
+        document.getElementById(id).focus();
+
+    }
+
+</script>
+
+
+
+{% endblock %}
